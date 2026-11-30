@@ -8,6 +8,7 @@ import os
 import json
 import uuid
 import logging
+from pathlib import Path
 from datetime import timedelta
 from typing import Optional, List, Dict, Any
 
@@ -16,6 +17,8 @@ load_dotenv()
 
 from fastapi import FastAPI, HTTPException, Header, Depends, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
 from backend.database import engine, Base, get_db, ensure_schema_migrations
@@ -1120,3 +1123,25 @@ def reset_demo(db: Session = Depends(get_db)):
 def clear_demo(db: Session = Depends(get_db)):
     clear_demo_data(db)
     return {"status": "demo_cleared", "message": "Demo incidents cleared while preserving user records."}
+
+
+# ---------------------------------------------------------------------------
+# Serve Built Frontend (SPA) for Production / Docker
+# ---------------------------------------------------------------------------
+_DIST_DIR = Path(__file__).resolve().parent.parent / "dist"
+if _DIST_DIR.is_dir():
+    _ASSETS_DIR = _DIST_DIR / "assets"
+    if _ASSETS_DIR.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(_ASSETS_DIR)), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str):
+        if full_path == "api" or full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="API endpoint not found")
+        target = (_DIST_DIR / full_path).resolve()
+        if full_path and target.is_file() and _DIST_DIR.resolve() in target.parents:
+            return FileResponse(str(target))
+        index_file = _DIST_DIR / "index.html"
+        if index_file.is_file():
+            return FileResponse(str(index_file))
+        raise HTTPException(status_code=404, detail="Frontend build not found")
